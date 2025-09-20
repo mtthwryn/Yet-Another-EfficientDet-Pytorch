@@ -49,11 +49,14 @@ input_sizes = [512, 640, 768, 896, 1024, 1280, 1280, 1536, 1536]
 input_size = input_sizes[compound_coef] if force_input_size is None else force_input_size
 ori_imgs, framed_imgs, framed_metas = preprocess(img_path, max_size=input_size)
 
-if use_cuda:
-    x = torch.stack([torch.from_numpy(fi).cuda() for fi in framed_imgs], 0)
-else:
-    x = torch.stack([torch.from_numpy(fi) for fi in framed_imgs], 0)
+import torch
 
+# Pick device: MPS if available, else CPU
+device = torch.device("mps" if torch.backends.mps.is_available() else "cpu")
+
+x = torch.stack([torch.from_numpy(fi).to(device) for fi in framed_imgs], 0)
+
+# Keep float precision handling
 x = x.to(torch.float32 if not use_float16 else torch.float16).permute(0, 3, 1, 2)
 
 model = EfficientDetBackbone(compound_coef=compound_coef, num_classes=len(obj_list),
@@ -62,10 +65,27 @@ model.load_state_dict(torch.load(f'weights/efficientdet-d{compound_coef}.pth', m
 model.requires_grad_(False)
 model.eval()
 
-if use_cuda:
-    model = model.cuda()
+# 🔑 Move model to same device
+model = model.to(device)
 if use_float16:
     model = model.half()
+# if use_cuda:
+#     x = torch.stack([torch.from_numpy(fi).cuda() for fi in framed_imgs], 0)
+# else:
+#     x = torch.stack([torch.from_numpy(fi) for fi in framed_imgs], 0)
+
+# x = x.to(torch.float32 if not use_float16 else torch.float16).permute(0, 3, 1, 2)
+
+# model = EfficientDetBackbone(compound_coef=compound_coef, num_classes=len(obj_list),
+#                              ratios=anchor_ratios, scales=anchor_scales)
+# model.load_state_dict(torch.load(f'weights/efficientdet-d{compound_coef}.pth', map_location='cpu'))
+# model.requires_grad_(False)
+# model.eval()
+
+# if use_cuda:
+#     model = model.cuda()
+# if use_float16:
+#     model = model.half()
 
 with torch.no_grad():
     features, regression, classification, anchors = model(x)
@@ -86,7 +106,7 @@ def display(preds, imgs, imshow=True, imwrite=False):
         imgs[i] = imgs[i].copy()
 
         for j in range(len(preds[i]['rois'])):
-            x1, y1, x2, y2 = preds[i]['rois'][j].astype(np.int)
+            x1, y1, x2, y2 = preds[i]['rois'][j].astype(int)
             obj = obj_list[preds[i]['class_ids'][j]]
             score = float(preds[i]['scores'][j])
             plot_one_box(imgs[i], [x1, y1, x2, y2], label=obj,score=score,color=color_list[get_index_label(obj, obj_list)])

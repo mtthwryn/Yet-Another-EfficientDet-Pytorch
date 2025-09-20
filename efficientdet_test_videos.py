@@ -22,7 +22,6 @@ force_input_size = None  # set None to use default size
 threshold = 0.2
 iou_threshold = 0.2
 
-use_cuda = True
 use_float16 = False
 cudnn.fastest = True
 cudnn.benchmark = True
@@ -42,14 +41,17 @@ obj_list = ['person', 'bicycle', 'car', 'motorcycle', 'airplane', 'bus', 'train'
 input_sizes = [512, 640, 768, 896, 1024, 1280, 1280, 1536, 1536]
 input_size = input_sizes[compound_coef] if force_input_size is None else force_input_size
 
+# 🔑 Pick device: MPS if available, else CPU
+device = torch.device("mps" if torch.backends.mps.is_available() else "cpu")
+
 # load model
 model = EfficientDetBackbone(compound_coef=compound_coef, num_classes=len(obj_list))
-model.load_state_dict(torch.load(f'weights/efficientdet-d{compound_coef}.pth'))
+model.load_state_dict(torch.load(f'weights/efficientdet-d{compound_coef}.pth', map_location="cpu"))
 model.requires_grad_(False)
 model.eval()
 
-if use_cuda:
-    model = model.cuda()
+# move to device
+model = model.to(device)
 if use_float16:
     model = model.half()
 
@@ -60,7 +62,7 @@ def display(preds, imgs):
             return imgs[i]
 
         for j in range(len(preds[i]['rois'])):
-            (x1, y1, x2, y2) = preds[i]['rois'][j].astype(np.int)
+            (x1, y1, x2, y2) = preds[i]['rois'][j].astype(int)  # ✅ fixed np.int issue
             cv2.rectangle(imgs[i], (x1, y1), (x2, y2), (255, 255, 0), 2)
             obj = obj_list[preds[i]['class_ids'][j]]
             score = float(preds[i]['scores'][j])
@@ -70,6 +72,7 @@ def display(preds, imgs):
                         (255, 255, 0), 1)
         
         return imgs[i]
+
 # Box
 regressBoxes = BBoxTransform()
 clipBoxes = ClipBoxes()
@@ -85,11 +88,8 @@ while True:
     # frame preprocessing
     ori_imgs, framed_imgs, framed_metas = preprocess_video(frame, max_size=input_size)
 
-    if use_cuda:
-        x = torch.stack([torch.from_numpy(fi).cuda() for fi in framed_imgs], 0)
-    else:
-        x = torch.stack([torch.from_numpy(fi) for fi in framed_imgs], 0)
-
+    # 🔑 Move tensors to correct device
+    x = torch.stack([torch.from_numpy(fi).to(device) for fi in framed_imgs], 0)
     x = x.to(torch.float32 if not use_float16 else torch.float16).permute(0, 3, 1, 2)
 
     # model predict
@@ -106,14 +106,9 @@ while True:
     img_show = display(out, ori_imgs)
 
     # show frame by frame
-    cv2.imshow('frame',img_show)
+    cv2.imshow('frame', img_show)
     if cv2.waitKey(1) & 0xFF == ord('q'): 
         break
 
 cap.release()
 cv2.destroyAllWindows()
-
-
-
-
-
